@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wave Protocol</title>
+    <style>
+        /* RAW INDUSTRIAL DESIGN SPEC */
+        body {
+            background-color: #554b35; /* Болотно-коричневый */
+            font-family: "Courier New", Courier, monospace;
+            margin: 0;
+            color: #00ff2a; /* Кислотно-зеленый текст */
+            overflow-x: hidden;
+        }
+
+        /* Полное отсутствие закруглений */
+        * { border-radius: 0 !important; box-sizing: border-box; }
+
+        #login-screen, #app-screen {
+            padding: 20px;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        .hidden { display: none; }
+
+        /* Вход */
+        .auth-box {
+            background: #2a2a2a;
+            border: 10px solid #800000; /* Бордовая рамка */
+            width: 300px;
+            margin: 100px auto;
+            padding: 15px;
+        }
+
+        input {
+            background: #cccccc;
+            border: 2px inset #ffffff;
+            color: black;
+            width: 100%;
+            padding: 10px;
+            margin-bottom: 10px;
+            font-size: 16px;
+        }
+
+        button {
+            background: #000080; /* Темно-синий */
+            color: white;
+            border: 5px outset #444;
+            padding: 15px;
+            width: 100%;
+            cursor: crosshair; /* Курсор прицела */
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        
+        button:active { border-style: inset; background: #ff0000; }
+
+        /* Основной интерфейс */
+        .container { display: flex; height: 90vh; border: 3px solid white; }
+        
+        .sidebar {
+            width: 30%;
+            background: #111;
+            border-right: 5px double white;
+            overflow-y: scroll;
+        }
+
+        .chat-area {
+            width: 70%;
+            background: #2e2e2e;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .user-item {
+            padding: 20px;
+            border-bottom: 1px dashed yellow;
+            cursor: pointer;
+        }
+        .user-item:hover { background: #555; }
+        
+        .messages {
+            flex-grow: 1;
+            padding: 10px;
+            overflow-y: auto;
+            background-image: linear-gradient(#333 1px, transparent 1px),
+            linear-gradient(90deg, #333 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+
+        .msg {
+            background: #000;
+            border: 1px solid lime;
+            padding: 5px;
+            margin: 5px 0;
+            width: fit-content;
+            max-width: 80%;
+        }
+
+        .my-msg { margin-left: auto; border-color: yellow; color: yellow; }
+
+        .controls {
+            background: #4a4a4a;
+            padding: 10px;
+            border-top: 5px solid black;
+            display: flex;
+        }
+
+        /* Искажение картинок */
+        .wave-img {
+            max-width: 200px;
+            border: 2px solid red;
+        }
+
+        h1 { text-decoration: underline overline; text-align: center; }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen">
+        <h1 style="color: red; background: black;">WAVE OS</h1>
+        <div class="auth-box">
+            <h2 style="margin:0 0 10px 0;">IDENTITY</h2>
+            <input type="text" id="uName" placeholder="CODENAME">
+            <input type="password" id="uPass" placeholder="SECRET">
+            <button onclick="auth('login')">INITIALIZE</button>
+            <br><br>
+            <button onclick="auth('register')" style="background: #333;">NEW ENTRY</button>
+        </div>
+    </div>
+
+    <div id="app-screen" class="hidden">
+        <div style="background: black; padding: 5px; color: white;">
+            LOGGED AS: <span id="currentUser"></span>
+        </div>
+        <div class="container">
+            <div class="sidebar" id="userList">
+                </div>
+            <div class="chat-area">
+                <div class="messages" id="msgBox">
+                    <div style="text-align: center; color: grey;">--- SECURE CHANNEL OPEN ---</div>
+                </div>
+                <div class="controls">
+                    <input type="text" id="msgInput" placeholder="DATA INPUT...">
+                    <input type="file" id="imgInput" style="width: 50px;">
+                    <button onclick="send()" style="width: 100px;">SEND</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+    <script>
+        let socket;
+        let myUser = '';
+        let activeChat = null;
+
+        // --- AUTH LOGIC ---
+        async function auth(type) {
+            const u = document.getElementById('uName').value;
+            const p = document.getElementById('uPass').value;
+            
+            const res = await fetch('/' + type, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({username: u, password: p})
+            });
+            const data = await res.json();
+            
+            if(data.success) {
+                if(type === 'login') {
+                    myUser = data.username;
+                    initApp();
+                } else {
+                    alert('ENTRY CREATED. PROCEED TO LOGIN.');
+                }
+            } else {
+                alert('ERROR: ' + (data.error || 'FAIL'));
+            }
+        }
+
+        function initApp() {
+            document.getElementById('login-screen').classList.add('hidden');
+            document.getElementById('app-screen').classList.remove('hidden');
+            document.getElementById('currentUser').innerText = myUser;
+            
+            socket = io();
+            socket.emit('join', myUser);
+
+            socket.on('user_list', (users) => {
+                const list = document.getElementById('userList');
+                list.innerHTML = '';
+                users.forEach(u => {
+                    if(u !== myUser) {
+                        const div = document.createElement('div');
+                        div.className = 'user-item';
+                        div.innerText = '> ' + u;
+                        div.onclick = () => selectChat(u);
+                        list.appendChild(div);
+                    }
+                });
+            });
+
+            socket.on('new_msg', (data) => {
+                if (activeChat === data.from || data.from === myUser) {
+                    renderMessage(data);
+                } else {
+                    alert('INCOMING WAVE FROM: ' + data.from);
+                }
+            });
+        }
+
+        function selectChat(user) {
+            activeChat = user;
+            document.getElementById('msgBox').innerHTML = `<div style="text-align:center">LINKED TO: ${user}</div>`;
+        }
+
+        // --- THE "SPECIAL" INPUT LOGIC ---
+        const inputField = document.getElementById('msgInput');
+        const qwerty = "qwertyuiopasdfghjklzxcvbnm";
+        
+        inputField.addEventListener('keydown', (e) => {
+            // "Organic Input Glitch" - 15% chance to type wrong neighbor key or random char
+            if (e.key.length === 1 && Math.random() < 0.15) {
+                e.preventDefault();
+                const randomChar = qwerty[Math.floor(Math.random() * qwerty.length)];
+                inputField.value += randomChar;
+            }
+        });
+
+        // --- SENDING LOGIC ---
+        async function send() {
+            if(!activeChat) return alert('SELECT TARGET');
+            
+            const text = inputField.value;
+            const fileInput = document.getElementById('imgInput');
+
+            if(fileInput.files.length > 0) {
+                const formData = new FormData();
+                formData.append('image', fileInput.files[0]);
+                const res = await fetch('/upload', {method: 'POST', body: formData});
+                const data = await res.json();
+                if(data.success) {
+                    socket.emit('send_msg', {to: activeChat, type: 'img', content: data.filename});
+                }
+                fileInput.value = '';
+            }
+
+            if(text) {
+                socket.emit('send_msg', {to: activeChat, type: 'text', content: text});
+                inputField.value = '';
+            }
+        }
+
+        function renderMessage(data) {
+            const box = document.getElementById('msgBox');
+            const div = document.createElement('div');
+            div.className = 'msg ' + (data.from === myUser ? 'my-msg' : '');
+            
+            if(data.type === 'text') {
+                div.innerText = (data.from === myUser ? '' : data.from + ': ') + data.content;
+            } else {
+                // "Dynamic Reality Rendering" - Random CSS transforms for images
+                const skewX = Math.floor(Math.random() * 40) - 20; // -20 to 20 deg
+                const rotate = Math.floor(Math.random() * 30) - 15;
+                const blur = Math.random() > 0.7 ? 'blur(2px)' : 'none';
+                const stretch = Math.random() + 0.5; // 0.5 to 1.5 scale
+                
+                div.innerHTML = `
+                    <div>${data.from}:</div>
+                    <img src="/uploads/${data.content}" class="wave-img" 
+                    style="transform: skew(${skewX}deg) rotate(${rotate}deg) scaleY(${stretch}); filter: ${blur} contrast(150%);">
+                `;
+            }
+            box.appendChild(div);
+            box.scrollTop = box.scrollHeight;
+        }
+    </script>
+</body>
+</html>
